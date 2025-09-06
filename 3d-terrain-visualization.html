@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Open Pit Mine DEM Visualization</title>
+  <style>
+    body { margin: 0; }
+    canvas { display: block; }
+    #fileInput {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 100;
+      background: white;
+      padding: 5px;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+      "three/examples/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <input type="file" id="fileInput" accept=".csv" />
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/examples/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xe0e0e0);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 5000);
+    camera.position.set(0, -200, 200);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+
+    // Lighting
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+    directionalLight.position.set(100, 100, 200);
+    scene.add(directionalLight);
+    scene.add(new THREE.AmbientLight(0x555555));
+
+    function parseCSV(csv) {
+      const lines = csv.trim().split("\n");
+      const data = [];
+      for (let i=1; i<lines.length; i++) {
+        const [x, y, elev, slope] = lines[i].split(",").map(v => parseFloat(v));
+        if ([x,y,elev,slope].some(isNaN)) continue;
+        data.push([x,y,elev,slope]);
+      }
+      return data;
+    }
+
+    function buildTerrain(data) {
+      const xValues = [...new Set(data.map(d=>d[0]))].sort((a,b)=>a-b);
+      const yValues = [...new Set(data.map(d=>d[1]))].sort((a,b)=>a-b);
+      const nx = xValues.length, ny = yValues.length;
+
+      const width = xValues[nx-1] - xValues[0];
+      const height = yValues[ny-1] - yValues[0];
+      const geometry = new THREE.PlaneGeometry(width, height, nx-1, ny-1);
+
+      // Elevation scale auto-adjust
+      const maxDim = Math.max(width, height);
+      const elevationScale = maxDim / 50;
+
+      const positions = geometry.attributes.position;
+      const colors = new Float32Array(nx*ny*3);
+
+      for (let iy=0; iy<ny; iy++) {
+        for (let ix=0; ix<nx; ix++) {
+          const vertexIndex = iy*nx + ix;
+          const [ , , elev, slope ] = data.find(d => d[0]===xValues[ix] && d[1]===yValues[iy]) || [0,0,0,0];
+          positions.array[vertexIndex*3+2] = elev * (1/elevationScale);
+
+          const normalized = Math.min(Math.max(slope/45,0),1);
+          colors[vertexIndex*3] = normalized;      // red
+          colors[vertexIndex*3+1] = 1-normalized;  // green
+          colors[vertexIndex*3+2] = 0;             // blue
+        }
+      }
+      positions.needsUpdate = true;
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors,3));
+      geometry.computeVertexNormals();
+
+      const material = new THREE.MeshPhongMaterial({ side: THREE.DoubleSide, vertexColors:true });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.rotation.x = -Math.PI/2; // lay flat
+      scene.add(mesh);
+    }
+
+    document.getElementById("fileInput").addEventListener("change",(e)=>{
+      const file = e.target.files[0];
+      if(!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const data = parseCSV(ev.target.result);
+        buildTerrain(data);
+      };
+      reader.readAsText(file);
+    });
+
+    function animate(){
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener("resize",()=>{
+      camera.aspect = window.innerWidth/window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
